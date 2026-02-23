@@ -1,0 +1,143 @@
+---
+title: "Walmart_Data_Analysis"
+author: "Ulsbold"
+format: docx
+editor: visual
+---
+
+## Walmart Data Exploration Project 
+
+**Student: Ulsbold Badamtseren**
+
+```{r}
+
+library(tidyverse)
+library(fixest)
+library(rio)
+library(vtable)
+library(lubridate)
+
+
+Walmart_df <- read_csv("Walmart_Sales.csv")
+head(Walmart_df)
+tail(Walmart_df)
+
+```
+
+I loaded the packages above that I think I will be likely to use for this data analysis, and then imported the CSV file into R as a data frame. In order to check If I imported the file successfully, I tried head( ) and tail( ) functions.
+
+```{r}
+
+Walmart_df <- Walmart_df %>% mutate(Date = dmy(Date))
+head(Walmart_df)
+tail(Walmart_df) 
+
+```
+
+Next, I converted text data to date data so that I can use the column "Date" as a proper date for my analysis if necessary. In order to ensure if I did this right, I looked at how the first and last few rows look like after this change to the data.
+
+```{r}
+summary(Walmart_df)
+colSums(is.na(Walmart_df))
+```
+
+Before starting my main data analysis, I first wanted to look at the summary statistics of all variables to understand the distribution of the variables such as Weekly_Sales, including their means, medians, and ranges. More importantly, my main goal was to check for the number of NA observations across the variables because missing values can reduce the initial sample size and potentially bias my future regression results. The result above shows that all the variables do not have any NA observations.
+
+```{r}
+
+ggplot(Walmart_df, aes(x = Temperature, y = Weekly_Sales)) + geom_point() +geom_smooth(method ="lm") 
+```
+
+The research question for this data analysis is "Do higher temperatures causally affect sales?" Based on the research question, the key variables of interest in this analysis are Temperature and Weekly_sales, so first of all, I was curious to know how the relationship between temperature and weekly sales looks like in the data. I created a scatter plot with Temperature on the x-axis and Weekly_Sales on the y- axis and added a fitted linear regression line. From the graph above, I can see a relatively weak negative relationship in which as temperature increases, weekly sales slightly decreases. Also, the fact that the points are widely spread suggests that there is a huge variation in weekly sales at each temperature level.
+
+Considering our dataset, we have 45 different Walmart stores located in different regions, and they are observed for the specific period of time (February 2010 through October 2012). It implies that the graph above contains a lot of mixed information about those stores. Basically, the variation that we see in the weekly sales in the graph is not only due to temperature but also due to differences in store characteristics and time-specific factors, and we must consider that there are variation between and within stores. As a result, if we just do a simple linear regression of Weekly_Sales on Temperature, we will definitely suffer from omitted variable bias because the regression model does not consider unobserved between store variations and other necessary control variables as well.
+
+Considering the panel structure of the data, in my view, using fixed effects is more appropriate and more likely to help me with finding out what causal impact temperature possibly has on weekly sales. In other words, I decided to focus on seeing how weekly sales of the same store changes as temperature changes over time, rather than comparing weekly sales of different stores over time.
+
+```{r}
+Walmart_df <- Walmart_df %>% mutate(log_Weekly_Sales = log(Weekly_Sales))
+```
+
+One thing I noticed from the summary statistics of weekly sales is that its distribution appears to be highly right-skewed. As we can see, the maximum value of weekly sales (\$3,818,686) is relatively larger than both its median (\$960,746) and mean(\$1,046,965), indicating the presence of a long right tail. Therefore, I decided to apply a logarithmic transformation to weekly sales as a logarithmic transformation is encouraged to be used for highly skewed data like in this case. Since the values of weekly sales are positive and its minimum is greater than 0 (\$209,986), I concluded that there is no issue with taking the logarithm of weekly sales.
+
+In addition, using logarithmic transformation has several benefits beyond just reducing skewness. It also reduces the influence of extreme outliers and helps me stabilize the variance of weekly sales, which is related to potential heteroskedasticity concerns.
+
+Moreover, a logarithmic transformation changes the interpretation of the regression results, and in this case, I think that it actually improves the interpretability. Instead of saying "one degree increase in temperature is associated with a certain amount of dollar change in weekly sales, the log transformation will allow me to interpret the result as "one degree increase in temperature is associated with a certain percentage change in weekly sales." In my view, this percentage based interpretation is more meaningful and appropriate in terms of the interpreting the coefficient on temperature.
+
+**Which Variables Need to be Controlled For?**
+
+After completing all the steps I discussed above, I faced the question "Which variables should I control for?" Thinking of this question reminded me of a causal diagram which will definitely help me determine what set of control variables I should have in my model. We have the following observed variables in the data.
+
+-   `Store`: the store number
+
+-   `Date`: the week of the sale in day-month-year format
+
+-   `Weekly_Sales`: the sales for the given store in the given week
+
+-   `Holiday_Flag`: whether the week is a special holiday week (1) or not
+
+-   `Temperature`: the average temperature in the region (in Fahrenheit)
+
+-   `Fuel_Price`: the cost of fuel in the region (in dollars per gallon)
+
+-   `CPI`: the consumer price index
+
+-   `Unemployment`: the unemployment rate in the region
+
+In addition to these variables above, there are other unobserved variables that remain constant over time for the same store but vary across different stores over time. How can I account for those variables in my model? Fortunately, I know the answer, which is fixed effects. Therefore, I decided to represent all those unobserved time-invariant store characteristics, such as a store location, region, its overall climate atmosphere, and so on), by including Store (fixed effects) in the causal diagram.
+
+Furthermore, Fuel_Price, CPI, and Unemployment are economic indicators reflecting overall economic conditions, so I summarize them as "Economic Condition" to make my causal diagram simpler.
+
+In terms of Date, it basically represents "Time". In other words, it captures time-variant variables including seasonal trends and other time-related influences, so I use "Time" in the causal diagram instead of writing "Date".
+
+Finally, I created the causal diagram to idenitify all the paths through which temperature potentially impacts weekly sales. These paths are, in other words, reasons why temperature and weekly sales are related with each other. The following is the paths based on my causal diagram:
+
+1.  Temperature —\> Weekly Sales
+2.  Temperature \<-- Store —\> Weekly Sales
+3.  Temperature \<-- Time —\> Weekly Sales
+4.  Temperature \<-- Time —\> Holiday_Flag —\> Weekly Sales
+5.  Temperature \<-- Time —\> Economic Condition —\> Weekly Sales
+
+In this data analysis, we want the causal impact of temperature on weekly sales, so the first path is what we want, while we want to close all other paths because they are all back doors. In order to close these back doors, I just need to control for at least one variable from each path.
+
+From the second path, I control for Store which reflects unobserved time-invariant variables. From the third path, I control for Time based on month and year dummy variables. For the fourth path, I am aware that controlling for Time closes the backdoor technically, so that I do not need to control for Holiday_Flag, yet since I am planning to use month and year dummy variables and the store sales are observed on weekly basis, month and year cannot capture more short-term fluctuations, so I have decided to control for Holiday_Flag. For the last path, I though that it is unnecessary to control for Economic Condition besides controlling for Time because those economic indicators change gradually over time, so month and year dummy control variables can be sufficient enough to close this backdoor.
+
+In conclusion, the variables I have decided to control for:
+
+-   Store (fixed effects)
+
+-   Time (Month and Year dummies)
+
+-   Holiday_Flag
+
+**The Model**
+
+```{r}
+Walmart_df <- Walmart_df %>% mutate(month = month(Date),
+                                    year = year(Date))
+
+walmart_demean <- feols(log_Weekly_Sales ~ Temperature + Holiday_Flag 
+                        + factor(year) + factor(month) | Store, 
+                        data = Walmart_df, vcov = ~Store) 
+etable(walmart_demean) 
+```
+
+Before running the regression, I first added the two new columns called "year" and "month" to the data frame "Walmart_df". The purpose of adding the "year" variable is to control for long-term trends over time, while the "month" is used to control for shorter-term trends, such as seasonal. After doing this, I ran the regression using the de-meaning approach, and factor(month) and factor(year) simply tell R to treat these two variables as categorical variables. Although I am aware that both the De-meaning and the Least Squares Dummy Variable (LSDV) approaches produce mathematically same coefficient estimates, I preferred to use the de-meaning approach because compared to LSDV, it is easier and faster to implement in the case of having many observations, and its regression output is cleaner since the LSDV adds dummy variable for each store.
+
+Based on the regression result, it implies that controlling for store, month, year, and whether the week is a holiday week, one degree Fahrenheit increase in temperature associates with around 0.09% increase in weekly sales for a given Walmart store. Also, I can say that this finding is statistically significant at 1% level of significance.
+
+(**Note:** *The coefficient estimates of the regression that includes fixed effects are based on only within-individual variation over time, and therefore, I used the phrase "for a given Walmart store" indicating that I am comparing the same store with itself over different weeks, not with other Walmart Stores. Also, the dependent variable (Weekly_Sales) is in logarithmic form, so the initial interpretation was "one degree increase in temperature is associated with 0.0009-unit increase in log(Weekly_Sales). I used approximation rule to interpret the result based on "one-unit increase in X(Temperature) is associated with B1%\*100 increase in Y (Weekly_Sales)."* )
+
+In addition, from the regression result, I noticed that the coefficients on month 11 and month 12 are relatively large compared to the coefficents on other months, which really makes sense to me because November and December are the holiday shopping months during which people tend to spend more money on shoppings. Interpreting one of the coefficients as an example, "Holding store, temperature, year, and holiday week constant, a given Walmart store is predicted to earn around 27.16% higher weekly sales in December compared to its weekly sales of January."
+
+The within R2 (0.23132) indicates that the variables in this model explains around 23.13% of the within-store variation in weekly sales, whereas the overall R2(0.96702) implies that the model explains around 96.72% of the total variation in weekly sales. The main reason the within R2 is much less than the overall R2 is that before estimating the coefficients, the de-meaning approach removes all between-store variation explained by the fixed effects, so the within R2 only reflects on how well my model explains the variation in weekly sales for the same Walmart store over time.
+
+**Does My Model Say "Higher Temperatures Causally Affect Sales?"**
+
+In this data analysis, I aimed to isolate the effect of temperature on the weekly sales of Walmart stores so that I would be able to see whether temperature has a causal impact on weekly sales. In order to do this, I controlled for some variables that could potentially make it look like temperature impacts weekly sales despite it does not in reality. I used the de-meaning fixed effect approach to estimate the model above based on the panel structure of the data.
+
+The coefficient on Temperature indicates that "Controlling for store, month, year, and whether it is a holiday week, one degree Fahrenheit increase in temperature associates with around a 0.09% increase in weekly sales for a given store." Also, the regression result claims that this association between temperature and weekly sales is statistically significant at the significance level of 1% allowing me to reject the null hypothesis that "Temperature has no effect on weekly sales at all." In other words, this statistical significance provides evidence that higher temperatures are associated with slightly small positve impact on weekly sales, increasing the weekly sales of the same store by around 0.09% over time after removing all between-store variations.
+
+Now, we need to answer another question. Is a 0.09% increase in weekly sales for a given Walmart store sufficiently big enough to matter in the real world? I do not think that this small increase in weekly sales is not large enough to have influence on the future business decisions of Walmart. For instance, even if temperature increases by 5 Fahrenheit degrees, it means that weekly sales of the same store is predicted to increase by just around 0.45% after controlling for other variables in the model, while in the regression result, months (represents seasonal factors) and holiday weeks have larger positive influence on the weekly sales. It would be very challenging for me to convince Walmart store managers to change their business plans and strategies based on the fact that temperature is predicted to increase their stores weekly sales by 0.09%, but if I say that my analysis suggests that in December, a store's weekly sales is predicted to be around 27% higher compared to its January weekly sales, a store manager is more likely to make a change in the business strategy.
+
+In conclusion, while temperature has a statistically significant causal effect on weekly sales after controlling for time variant factors and removing all between-store variation, the magnitude of this effect on weekly sales is not large enough to be considered practically important for the real world business-decision making.
